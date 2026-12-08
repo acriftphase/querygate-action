@@ -1,18 +1,75 @@
 # QueryGate PostgreSQL PR Guard (`acriftphase/querygate-action`)
 
 > **Zero-credential empirical PostgreSQL migration safety on every Pull Request.**  
-> Automatically detects changed SQL migrations (Supabase, Prisma, Drizzle, Alembic, and raw PostgreSQL `.sql`), traces actual `pg_locks` and `pg_class.relfilenode` table rewrites inside an isolated ephemeral PostgreSQL sandbox, diffs `EXPLAIN (FORMAT JSON)` query plans, and posts actionable PR comments.
+> Automatically detects changed SQL migrations (Supabase, Prisma, Drizzle, Alembic, and raw `.sql`), traces real `pg_locks` and `pg_class.relfilenode` table rewrites inside an isolated ephemeral PostgreSQL sandbox, diffs `EXPLAIN (FORMAT JSON)` query plans, and posts actionable PR comments.
 
 ---
 
-## 3-Minute Quickstart
+## 60-Second Quickstart (Copy-Paste to `.github/workflows/querygate.yml`)
 
-1. **Get your QueryGate API key** on [MCPize QueryGate](https://mcpize.com/mcp/querygate?utm_source=github_action&utm_medium=readme&utm_campaign=onboarding):
-   - **Free:** `$0/month` (100 verification calls/month)
-   - **Pro:** `$29/month` (2,500 calls/month)
-   - **Team:** `$49/month` (10,000 calls/month)
-2. **Add repository secret:** In GitHub go to **Settings -> Secrets and variables -> Actions -> New repository secret** and save `MCPIZE_API_KEY`.
-3. **Add workflow file:** Copy [`examples/workflow.yml`](./examples/workflow.yml) (uses `acriftphase/querygate-action@v0.2.1`) to `.github/workflows/querygate.yml`.
+```yaml
+# Security: Always use pull_request (never pull_request_target with untrusted PR checkout).
+name: QueryGate Migration Safety
+on:
+  pull_request:
+    paths:
+      - "supabase/migrations/**/*.sql"
+      - "prisma/migrations/**/*.sql"
+      - "drizzle/**/*.sql"
+      - "db/migrations/**/*.sql"
+      - "migrations/**/*.sql"
+      - "schema.sql"
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  verify-migrations:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: acriftphase/querygate-action@v0.2.1
+        with:
+          api-key: ${{ secrets.MCPIZE_API_KEY }}
+          schema-file: schema.sql
+          fail-on: high
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
+1. **Get your API key** on [MCPize QueryGate](https://mcpize.com/mcp/querygate?utm_source=github_action&utm_medium=readme&utm_campaign=onboarding): **Free `$0/mo` (100 calls)** · **Pro `$29/mo` (2,500 calls)** · **Team `$49/mo` (10,000 calls)**.
+2. **Add repository secret:** **Settings -> Secrets and variables -> Actions -> New repository secret** -> `MCPIZE_API_KEY`.
+
+---
+
+## Example Pull Request Output
+
+```markdown
+### `supabase/migrations/20261208_alter_customer_id.sql` — Verdict: `FAIL` (Risk: `88/100`, Evidence: `static_and_sandbox`)
+- **Observed `pg_locks` (1):** `ACCESS EXCLUSIVE` on `orders` [OBSERVED_POSTGRES_EXECUTION]
+- **Observed Table Rewrites (1):** `orders` `relfilenode 16402 -> 16415` [OBSERVED_POSTGRES_EXECUTION]
+- **EXPLAIN Plan Impacts (1):** `SELECT id FROM orders WHERE status = 'paid'` (`12.40 -> 25.18`, `2.03x`) [OBSERVED_POSTGRES_EXECUTION]
+
+| Severity | Rule | Evidence | Detail & Safer Rewrite |
+|---|---|---|---|
+| `CRITICAL` | `QGE002` | `OBSERVED_POSTGRES_EXECUTION` | Physical heap rewrite detected on `orders` (`relfilenode 16402 -> 16415`) under `ACCESS EXCLUSIVE`. *(Fix: Dual-write new BIGINT column, backfill in batches, swap safely.)* |
+| `HIGH` | `QG007` | `STATIC_ESTIMATE` | Missing `SET lock_timeout` before `ACCESS EXCLUSIVE` DDL. *(Fix: Add `SET LOCAL lock_timeout = '2s';`.)* |
+```
+
+---
+
+## Head-to-Head Benchmark vs Static SQL Linters (20 Migration Cases)
+
+| Verifier | Overall Accuracy | False Positives | Missed Regressions (`FN`) | Catches `DROP INDEX` Plan Regressions? |
+|---|---|---|---|---|
+| **QueryGate `v0.2.0` (Empirical PG Sandbox + AST)** | **95.0% (`19/20`)** | **1** | **0** | **Yes (`100%` Cat C)** |
+| Squawk `2.75.0` (Static AST) | 55.0% (`11/20`) | 9 | 0 | No (misses planner cost shifts) |
+| MigrationPilot `1.6.4` (Static AST) | 60.0% (`12/20`) | 6 | 2 | No (misses `C01`/`C02` plan regressions) |
+
+---
 
 ## Stack Examples
 
@@ -24,28 +81,19 @@
 | **PostgreSQL SQL + EXPLAIN** | `db/migrations/**/*.sql`, `migrations/**/*.sql`, `schema.sql`, `queries.sql` | [`examples/postgres-sql.yml`](./examples/postgres-sql.yml) |
 | **Multi-framework / Auto** | Supabase, Prisma, Drizzle, Alembic, generic `.sql` | [`examples/workflow.yml`](./examples/workflow.yml) |
 
-## What This Action Verifies (Empirical + Static)
+## Security Model & External Billing Compliance
 
-- **Observed inside Isolated Ephemeral PostgreSQL (`OBSERVED_POSTGRES_EXECUTION`):**
-  - Actual `pg_locks` held during DDL execution (`ACCESS EXCLUSIVE`, `SHARE UPDATE EXCLUSIVE`, etc.)
-  - Physical table rewrites detected via `pg_class.relfilenode` before/after OID diffs (`ALTER COLUMN TYPE`, `CLUSTER`, etc.)
-  - BEFORE vs AFTER `EXPLAIN (FORMAT JSON)` plan shifts and cost ratios across optional `queries-file` workloads (`DROP INDEX`, seq scan regressions)
-- **Static AST Rules (`STATIC_ESTIMATE` via `libpg_query`):**
-  - Missing `CONCURRENTLY` / missing `lock_timeout`, transaction-wrapped concurrent index builds, volatile `NOT NULL` defaults
-- **No Production Credentials Accepted:** Never pass your production database URL. Only schema DDL, changed migration SQL, and optional read-only workload `SELECT`s are evaluated inside disposable containers with zero retention.
-
-## Security Model & GitHub Policy Compliance
-
+- **No Production Credentials Accepted:** Your production database connection string never leaves your infrastructure; only schema DDL, migration SQL, and optional read-only `SELECT` workloads run in disposable unprivileged sandboxes.
 - **Minimum Permissions:** Requires only `contents: read` (plus `pull-requests: write` when `post-pr-comment: "true"`).
-- **Untrusted Fork Pull Requests:** Standard `pull_request` workflows automatically withhold `MCPIZE_API_KEY` on external forks. By default (`allow-fork-skip: "true"`), QueryGate logs an informational notice and exits cleanly (`verdict=SKIPPED`) instead of failing or exposing secrets. **NEVER use `pull_request_target` with checkout of untrusted PR head code.**
-- **Secret Masking & Path Safety:** Emits `::add-mask::`, redacts tokens from errors, enforces workspace `realpath` containment against `..` and symlink escapes, caps migration payloads at `256 KiB` (up to `15` changed files per run), and sanitizes untrusted SQL/filenames before rendering Markdown PR comments.
-- **External SaaS Billing Compliance:** This thin Action connects to the hosted QueryGate SaaS API (`https://querygate.mcpize.run/mcp`) using the customer's own MCPize subscription key rather than GitHub Marketplace paid checkout.
-- **Advisory Disclaimer:** Synthetic sandbox statistics differ from production row counts and data skew; always review DDL plans before deploying to production.
+- **Untrusted Fork Pull Requests:** Standard `pull_request` workflows withhold `MCPIZE_API_KEY` on external forks. By default (`allow-fork-skip: "true"`), QueryGate skips cleanly (`verdict=SKIPPED`, exit `0`). **NEVER use `pull_request_target` with checkout of untrusted PR head code.**
+- **Secret Masking & Path Isolation:** Emits `::add-mask::`, redacts Bearer tokens in errors, enforces workspace `realpath` containment against `..` and symlink escapes, caps migrations at `256 KiB` (`15` files max), and sanitizes untrusted text before Markdown output.
+- **Advisory Disclaimer:** Synthetic sandbox statistics differ from production row counts and skew; verify DDL plans before production deploy.
 
-## Documentation & Links
+## Links & Docs
 
-- Full CI/CD Documentation: https://acriftphase.github.io/alphalab-docs/querygate/github-actions-ci.html
-- Head-to-Head Benchmarks vs Static SQL Linters: https://acriftphase.github.io/alphalab-docs/querygate/querygate-vs-static-sql-linters.html
-- Live Hosted Server & API Keys: https://mcpize.com/mcp/querygate
+- Full CI/CD Docs: https://acriftphase.github.io/alphalab-docs/querygate/github-actions-ci.html
+- Supabase / Prisma / Drizzle Guide: https://acriftphase.github.io/alphalab-docs/querygate/supabase-prisma-drizzle-migration-ci-safety.html
+- Benchmark Report: https://acriftphase.github.io/alphalab-docs/querygate/querygate-vs-static-sql-linters.html
+- Get API Key: https://mcpize.com/mcp/querygate
 
-*AlphaLab (a commercial division of Rift Phase) — thin client licensed under [MIT](./LICENSE).*
+*AlphaLab (a commercial division of Rift Phase) — thin Action wrapper licensed under [MIT](./LICENSE).*
