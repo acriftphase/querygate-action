@@ -1,6 +1,6 @@
 {
   "name": "querygate-action",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Zero-credential GitHub Action client calling QueryGate empirical PostgreSQL migration verification.",
   "type": "module",
   "private": true,

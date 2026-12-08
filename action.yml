@@ -1,5 +1,5 @@
 name: "QueryGate PostgreSQL PR Guard"
-description: "Empirically verify PostgreSQL migration locks, relfilenode rewrites, and EXPLAIN plan regressions on Pull Requests with zero production DB credentials."
+description: "Verify PostgreSQL migration locks, table rewrites and query plan regressions before merging pull requests."
 branding:
   icon: "shield"
   color: "blue"

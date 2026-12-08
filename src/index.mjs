@@ -232,7 +232,7 @@ async function callQueryGateMcp({ endpoint, apiKey, args }) {
       params: {
         protocolVersion: "2025-03-26",
         capabilities: {},
-        clientInfo: { name: "querygate-github-action", version: "0.2.0" },
+        clientInfo: { name: "querygate-github-action", version: "0.2.1" },
       },
     }),
   });
@@ -395,7 +395,7 @@ async function upsertPrComment(markdown) {
   const headers = {
     Authorization: `Bearer ${token}`,
     Accept: "application/vnd.github+json",
-    "User-Agent": "querygate-action/0.2.0",
+    "User-Agent": "querygate-action/0.2.1",
   };
   const commentsRes = await fetch(`${apiBase}/repos/${repo}/issues/${prNum}/comments?per_page=100`, {
     headers,

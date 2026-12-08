@@ -12,7 +12,7 @@
    - **Pro:** `$29/month` (2,500 calls/month)
    - **Team:** `$49/month` (10,000 calls/month)
 2. **Add repository secret:** In GitHub go to **Settings -> Secrets and variables -> Actions -> New repository secret** and save `MCPIZE_API_KEY`.
-3. **Add workflow file:** Copy [`examples/workflow.yml`](./examples/workflow.yml) (or your stack preset below) to `.github/workflows/querygate.yml`.
+3. **Add workflow file:** Copy [`examples/workflow.yml`](./examples/workflow.yml) (uses `acriftphase/querygate-action@v0.2.1`) to `.github/workflows/querygate.yml`.
 
 ## Stack Examples
 
