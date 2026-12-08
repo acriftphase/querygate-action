@@ -1,0 +1,33 @@
+# Minimum-permission workflow for QueryGate PostgreSQL PR Guard.
+# If you set `post-pr-comment: "false"`, you can remove `pull-requests: write` and keep ONLY `contents: read`.
+# Security Warning: NEVER switch `pull_request` to `pull_request_target` when checking out untrusted PR code.
+name: QueryGate Migration Safety
+on:
+  pull_request:
+    paths:
+      - "supabase/migrations/**/*.sql"
+      - "prisma/migrations/**/*.sql"
+      - "drizzle/**/*.sql"
+      - "db/migrations/**/*.sql"
+      - "migrations/**/*.sql"
+      - "alembic/versions/**/*.sql"
+      - "schema.sql"
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  verify-migrations:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: acriftphase/querygate-action@v0.2.0
+        with:
+          api-key: ${{ secrets.MCPIZE_API_KEY }}
+          schema-file: schema.sql
+          fail-on: high
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

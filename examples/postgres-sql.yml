@@ -1,0 +1,31 @@
+# Security Note: Always use `pull_request` (never `pull_request_target` when checking out PR head code).
+name: QueryGate Postgres SQL + EXPLAIN Check
+on:
+  pull_request:
+    paths:
+      - "db/migrations/**/*.sql"
+      - "migrations/**/*.sql"
+      - "schema.sql"
+      - "queries.sql"
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  verify-postgres-migrations:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: acriftphase/querygate-action@v0.2.0
+        with:
+          api-key: ${{ secrets.MCPIZE_API_KEY }}
+          migration-paths: "db/migrations/**/*.sql,migrations/**/*.sql"
+          schema-file: "schema.sql"
+          queries-file: "queries.sql"
+          pg-version: "17"
+          fail-on: high
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

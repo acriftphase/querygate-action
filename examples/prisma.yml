@@ -1,0 +1,26 @@
+# Security Note: Always use `pull_request` (never `pull_request_target` when checking out PR head code).
+name: QueryGate Prisma Migration Check
+on:
+  pull_request:
+    paths:
+      - "prisma/migrations/**/*.sql"
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  verify-prisma-migrations:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: acriftphase/querygate-action@v0.2.0
+        with:
+          api-key: ${{ secrets.MCPIZE_API_KEY }}
+          migration-paths: "prisma/migrations/**/*.sql"
+          pg-version: "16"
+          fail-on: high
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

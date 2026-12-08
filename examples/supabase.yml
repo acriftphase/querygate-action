@@ -1,0 +1,28 @@
+# Security Note: Always use `pull_request` (never `pull_request_target` when checking out PR head code).
+name: QueryGate Supabase Migration Check
+on:
+  pull_request:
+    paths:
+      - "supabase/migrations/**/*.sql"
+      - "supabase/schema.sql"
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  verify-supabase-migrations:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: acriftphase/querygate-action@v0.2.0
+        with:
+          api-key: ${{ secrets.MCPIZE_API_KEY }}
+          migration-paths: "supabase/migrations/**/*.sql"
+          schema-file: "supabase/schema.sql"
+          pg-version: "15"
+          fail-on: high
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

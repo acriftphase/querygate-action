@@ -1,0 +1,54 @@
+name: "QueryGate PostgreSQL PR Guard"
+description: "Empirically verify PostgreSQL migration locks, relfilenode rewrites, and EXPLAIN plan regressions on Pull Requests with zero production DB credentials."
+branding:
+  icon: "shield"
+  color: "blue"
+inputs:
+  api-key:
+    description: "MCPize API key for QueryGate (Free $0/mo for 100 calls, Pro $29/mo for 2,500 calls, Team $49/mo for 10,000 calls). Automatically withheld by GitHub on untrusted fork pull_request runs."
+    required: false
+    default: ""
+  migration-paths:
+    description: "Comma-separated glob patterns to identify migration SQL files."
+    required: false
+    default: "supabase/migrations/**/*.sql,prisma/migrations/**/*.sql,drizzle/**/*.sql,db/migrations/**/*.sql,migrations/**/*.sql,alembic/versions/**/*.sql"
+  schema-file:
+    description: "Optional baseline schema SQL path inside workspace (auto-detects schema.sql, db/structure.sql, or supabase/schema.sql if omitted)."
+    required: false
+    default: ""
+  queries-file:
+    description: "Optional SQL file inside workspace with semicolon-separated workload SELECT queries for BEFORE/AFTER EXPLAIN regression checks."
+    required: false
+    default: ""
+  pg-version:
+    description: "Target PostgreSQL major version (11-18)."
+    required: false
+    default: "16"
+  mode:
+    description: "Verification mode: auto | static | sandbox."
+    required: false
+    default: "auto"
+  fail-on:
+    description: "Minimum severity / verdict threshold to fail CI: critical | high | medium | none."
+    required: false
+    default: "high"
+  post-pr-comment:
+    description: "Post or update a single deduplicated summary comment on Pull Requests using GITHUB_TOKEN."
+    required: false
+    default: "true"
+  allow-fork-skip:
+    description: "Skip gracefully without failing when GitHub withholds api-key on untrusted fork pull_request events."
+    required: false
+    default: "true"
+  endpoint:
+    description: "Hosted QueryGate MCP endpoint URL."
+    required: false
+    default: "https://querygate.mcpize.run"
+outputs:
+  report-path:
+    description: "Path to the Markdown verification summary report."
+  verdict:
+    description: "Highest-risk verdict observed across verified migrations (PASS, WARN, FAIL, or SKIPPED)."
+runs:
+  using: "node20"
+  main: "src/index.mjs"
