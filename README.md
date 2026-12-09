@@ -31,11 +31,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: acriftphase/querygate-action@v0.2.1
+      - uses: acriftphase/querygate-action@v0.2.2
         with:
           api-key: ${{ secrets.MCPIZE_API_KEY }}
           schema-file: schema.sql
           fail-on: high
+          # Optional scale context without production DB credentials:
+          # table-size-mb: '{"orders": 500}'
+          # table-row-estimates: '{"orders": 2000000}'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 ```
@@ -48,15 +51,16 @@ jobs:
 ## Example Pull Request Output
 
 ```markdown
-### `supabase/migrations/20261208_alter_customer_id.sql` — Verdict: `FAIL` (Risk: `88/100`, Evidence: `static_and_sandbox`)
-- **Observed `pg_locks` (1):** `ACCESS EXCLUSIVE` on `orders` [OBSERVED_POSTGRES_EXECUTION]
+### `supabase/migrations/20261208_alter_customer_id.sql` — Verdict: `FAIL` (Risk: `95/100`, Evidence: `static_and_sandbox`)
+- **Observed `pg_locks` (2):** `ACCESS EXCLUSIVE` on `orders` [OBSERVED_POSTGRES_EXECUTION], `ACCESS EXCLUSIVE` on `orders_pkey` [OBSERVED_POSTGRES_EXECUTION]
 - **Observed Table Rewrites (1):** `orders` `relfilenode 16402 -> 16415` [OBSERVED_POSTGRES_EXECUTION]
-- **EXPLAIN Plan Impacts (1):** `SELECT id FROM orders WHERE status = 'paid'` (`12.40 -> 25.18`, `2.03x`) [OBSERVED_POSTGRES_EXECUTION]
+- **Compound Lock + Rewrite Risk (1):** `orders` (`ACCESS EXCLUSIVE` + rewrite, Scale: `LARGE`) [OBSERVED_POSTGRES_EXECUTION rewrite / STATIC_ESTIMATE impact]
+- **EXPLAIN Plan Impacts (1):** `query_1` (`104.66 -> 212.00`, `2.03x`) [OBSERVED_POSTGRES_EXECUTION]
 
 | Severity | Rule | Evidence | Detail & Safer Rewrite |
 |---|---|---|---|
-| `CRITICAL` | `QGE002` | `OBSERVED_POSTGRES_EXECUTION` | Physical heap rewrite detected on `orders` (`relfilenode 16402 -> 16415`) under `ACCESS EXCLUSIVE`. *(Fix: Dual-write new BIGINT column, backfill in batches, swap safely.)* |
-| `HIGH` | `QG007` | `STATIC_ESTIMATE` | Missing `SET lock_timeout` before `ACCESS EXCLUSIVE` DDL. *(Fix: Add `SET LOCAL lock_timeout = '2s';`.)* |
+| `CRITICAL` | `QGE004` | `OBSERVED_POSTGRES_EXECUTION` | Physical relfilenode rewrite (`16402 -> 16415`) on `orders` while holding `ACCESS EXCLUSIVE` (`Scale: LARGE`, duration not predicted). *(Fix: Replace in-place rewrite with expand-and-contract...)* |
+| `CRITICAL` | `QG004` | `OBSERVED_POSTGRES_EXECUTION` | PostgreSQL empirically rewrote `orders` under `ACCESS EXCLUSIVE`. *(Fix: Use expand-and-contract...)* |
 ```
 
 ---

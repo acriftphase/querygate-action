@@ -181,6 +181,20 @@ function parseSqlQueries(rawSql) {
     .slice(0, 20);
 }
 
+export function parseOptionalJsonMap(raw, label) {
+  if (!raw) return undefined;
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error(`Invalid JSON for '${label}': expected a JSON object mapping table names to numbers.`);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error(`Invalid '${label}': expected a plain JSON object (e.g. '{"orders": 500}').`);
+  }
+  return parsed;
+}
+
 function parseMcpBody(text, contentType = "") {
   if (!text) return null;
   if (contentType.includes("text/event-stream") || text.includes("\ndata:") || text.startsWith("data:")) {
@@ -232,7 +246,7 @@ async function callQueryGateMcp({ endpoint, apiKey, args }) {
       params: {
         protocolVersion: "2025-03-26",
         capabilities: {},
-        clientInfo: { name: "querygate-github-action", version: "0.2.1" },
+        clientInfo: { name: "querygate-github-action", version: "0.2.2" },
       },
     }),
   });
@@ -324,8 +338,9 @@ export function formatPrMarkdown(entries, { mode, pgVersion, source }) {
     const safeScore = Number(result.risk_score_0_100 ?? 0);
     const safeMode = sanitizeMarkdownCell(result.execution_mode_used, 40);
     lines.push(`### \`${safeFile}\` — Verdict: \`${safeVerdict}\` (Risk: \`${safeScore}/100\`, Evidence: \`${safeMode}\`)`);
-    const rewrites = result.observed_table_rewrites || [];
+    const rewrites = (result.observed_table_rewrites || []).filter((rw) => rw.rewritten !== false);
     const locks = result.observed_locks || [];
+    const compounds = result.compound_risk_assessments || [];
     const findings = result.findings || [];
     const plans = result.query_plan_regressions || [];
 
@@ -347,19 +362,32 @@ export function formatPrMarkdown(entries, { mode, pgVersion, source }) {
           ? rewrites
               .map(
                 (rw) =>
-                  `\`${sanitizeMarkdownCell(rw.table, 80)}\` \`relfilenode ${sanitizeMarkdownCell(rw.relfilenode_before, 32)} -> ${sanitizeMarkdownCell(rw.relfilenode_after, 32)}\` [OBSERVED_POSTGRES_EXECUTION]`
+                  `\`${sanitizeMarkdownCell(rw.table_name || rw.table, 80)}\` \`relfilenode ${sanitizeMarkdownCell(rw.relfilenode_before, 32)} -> ${sanitizeMarkdownCell(rw.relfilenode_after, 32)}\` [OBSERVED_POSTGRES_EXECUTION]`
               )
               .join(", ")
           : "None"
       }`
     );
+    if (compounds.length > 0) {
+      lines.push(
+        `- **Compound Lock + Rewrite Risk (${compounds.length}):** ${compounds
+          .map(
+            (c) =>
+              `\`${sanitizeMarkdownCell(c.table_name, 80)}\` (\`${sanitizeMarkdownCell(c.lock_mode || "ACCESS EXCLUSIVE", 32)}\` + rewrite, Scale: \`${sanitizeMarkdownCell(c.estimated_scale_tier || "UNKNOWN", 16)}\`) [${sanitizeMarkdownCell(c.rewrite_verification_source || "OBSERVED_POSTGRES_EXECUTION", 32)} rewrite / ${sanitizeMarkdownCell(c.estimated_production_impact_source || "STATIC_ESTIMATE", 32)} impact]`
+          )
+          .join("; ")}`
+      );
+    }
     if (plans.length > 0) {
       lines.push(
         `- **EXPLAIN Plan Impacts (${plans.length}):** ${plans
-          .map(
-            (p) =>
-              `\`${sanitizeMarkdownCell(p.query_preview || p.query, 90)}\` (\`${Number(p.before_cost ?? 0)} -> ${Number(p.after_cost ?? 0)}\`, \`${Number(p.cost_ratio ?? 1)}x\`) [${sanitizeMarkdownCell(p.verification_source || "OBSERVED_POSTGRES_EXECUTION", 40)}]`
-          )
+          .map((p) => {
+            const qLabel = sanitizeMarkdownCell(p.query_label || p.query_preview || p.query || "query", 90);
+            const bCost = Number(p.before_total_cost ?? p.before_cost ?? 0).toFixed(2);
+            const aCost = Number(p.after_total_cost ?? p.after_cost ?? 0).toFixed(2);
+            const ratio = Number(p.cost_ratio ?? 1).toFixed(2);
+            return `\`${qLabel}\` (\`${bCost} -> ${aCost}\`, \`${ratio}x\`) [${sanitizeMarkdownCell(p.verification_source || "OBSERVED_POSTGRES_EXECUTION", 40)}]`;
+          })
           .join("; ")}`
       );
     }
@@ -370,7 +398,13 @@ export function formatPrMarkdown(entries, { mode, pgVersion, source }) {
         const rule = sanitizeMarkdownCell(f.rule_id, 48);
         const src = sanitizeMarkdownCell(f.verification_source || "STATIC_ESTIMATE", 40);
         const msg = sanitizeMarkdownCell(f.message || "", 260);
-        const fix = sanitizeMarkdownCell(f.safe_rewrite || f.remediation || "", 200);
+        const rawFix =
+          f.remediation_sql ||
+          (Array.isArray(f.remediation_steps) ? f.remediation_steps[0] : "") ||
+          f.safe_rewrite ||
+          f.remediation ||
+          "";
+        const fix = sanitizeMarkdownCell(rawFix, 200);
         lines.push(`| \`${sev}\` | \`${rule}\` | \`${src}\` | ${msg}${fix ? ` *(Fix: ${fix})*` : ""} |`);
       }
     }
@@ -395,7 +429,7 @@ async function upsertPrComment(markdown) {
   const headers = {
     Authorization: `Bearer ${token}`,
     Accept: "application/vnd.github+json",
-    "User-Agent": "querygate-action/0.2.1",
+    "User-Agent": "querygate-action/0.2.2",
   };
   const commentsRes = await fetch(`${apiBase}/repos/${repo}/issues/${prNum}/comments?per_page=100`, {
     headers,
@@ -481,6 +515,8 @@ export async function main() {
     const workloadQueries = queriesPath
       ? parseSqlQueries(readSafeUtf8File(workspaceDir, queriesPath, MAX_SCHEMA_BYTES, "Queries file"))
       : undefined;
+    const tableSizeMb = parseOptionalJsonMap(getInput("table-size-mb", ""), "table-size-mb");
+    const tableRowEstimates = parseOptionalJsonMap(getInput("table-row-estimates", ""), "table-row-estimates");
 
     const migrationBatch = files.slice(0, MAX_FILES).map((relFile) => ({
       relFile,
@@ -496,6 +532,8 @@ export async function main() {
           migration_sql: migrationSql,
           ...(baselineSchemaSql ? { baseline_schema_sql: baselineSchemaSql } : {}),
           ...(workloadQueries && workloadQueries.length > 0 ? { workload_queries: workloadQueries } : {}),
+          ...(tableSizeMb ? { table_size_mb: tableSizeMb } : {}),
+          ...(tableRowEstimates ? { table_row_estimates: tableRowEstimates } : {}),
           pg_version: pgVersion,
           mode,
         },

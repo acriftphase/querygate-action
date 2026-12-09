@@ -20,6 +20,14 @@ inputs:
     description: "Optional SQL file inside workspace with semicolon-separated workload SELECT queries for BEFORE/AFTER EXPLAIN regression checks."
     required: false
     default: ""
+  table-size-mb:
+    description: "Optional JSON object mapping table names to estimated production sizes in MB (e.g. '{\"orders\": 500}') to contextualize ACCESS EXCLUSIVE + table-rewrite risk without DB credentials."
+    required: false
+    default: ""
+  table-row-estimates:
+    description: "Optional JSON object mapping table names to estimated production row counts (e.g. '{\"orders\": 5000000}') for planner scale and rewrite context without DB credentials."
+    required: false
+    default: ""
   pg-version:
     description: "Target PostgreSQL major version (11-18)."
     required: false
