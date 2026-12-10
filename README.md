@@ -95,9 +95,10 @@ jobs:
 
 ## Links & Docs
 
+- Try Free Browser Lock & Rewrite Checker (No Login): https://acriftphase.github.io/alphalab-docs/querygate/checker.html
 - Full CI/CD Docs: https://acriftphase.github.io/alphalab-docs/querygate/github-actions-ci.html
-- Supabase / Prisma / Drizzle Guide: https://acriftphase.github.io/alphalab-docs/querygate/supabase-prisma-drizzle-migration-ci-safety.html
-- Benchmark Report: https://acriftphase.github.io/alphalab-docs/querygate/querygate-vs-static-sql-linters.html
+- 20-Case Benchmark Report: https://acriftphase.github.io/alphalab-docs/querygate/pg16-lock-rewrite-benchmark.html
+- Supabase / Prisma / Drizzle Guide: https://acriftphase.github.io/alphalab-docs/querygate/supabase-prisma-drizzle-migrations-ci.html
 - Get API Key: https://mcpize.com/mcp/querygate
 
 *AlphaLab (a commercial division of Rift Phase) — thin Action wrapper licensed under [MIT](./LICENSE).*
