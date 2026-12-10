@@ -65,13 +65,13 @@ jobs:
 
 ---
 
-## Head-to-Head Benchmark vs Static SQL Linters (20 Migration Cases)
+## Head-to-Head Benchmark vs Static SQL Linters (AlphaLab-Authored 20-Case Suite)
 
 | Verifier | Overall Accuracy | False Positives | Missed Regressions (`FN`) | Catches `DROP INDEX` Plan Regressions? |
 |---|---|---|---|---|
-| **QueryGate `v0.2.0` (Empirical PG Sandbox + AST)** | **95.0% (`19/20`)** | **1** | **0** | **Yes (`100%` Cat C)** |
-| Squawk `2.75.0` (Static AST) | 55.0% (`11/20`) | 9 | 0 | No (misses planner cost shifts) |
-| MigrationPilot `1.6.4` (Static AST) | 60.0% (`12/20`) | 6 | 2 | No (misses `C01`/`C02` plan regressions) |
+| **QueryGate `v0.2.0` (Empirical PG Sandbox + AST)** | **95.0% (`19/20`)** | **1** | **0** | **Yes (`100%` Cat C, estimated planner cost)** |
+| Squawk `2.75.0` (Static AST) | 55.0% (`11/20`) | 9 | 0 | No (style advice only, no planner awareness) |
+| MigrationPilot `1.6.4` (Static AST) | 60.0% (`12/20`) *(80.0% critical)* | 6 *(2 crit)* | 2 | No (`0` violations on `C01`/`C02`) |
 
 ---
 
@@ -95,10 +95,10 @@ jobs:
 
 ## Links & Docs
 
-- Try Free Browser Lock & Rewrite Checker (No Login): https://acriftphase.github.io/alphalab-docs/querygate/checker.html
+- Try Static Browser Lock & Rewrite Preview (No Login): https://acriftphase.github.io/alphalab-docs/querygate/checker.html
 - Full CI/CD Docs: https://acriftphase.github.io/alphalab-docs/querygate/github-actions-ci.html
-- 20-Case Benchmark Report: https://acriftphase.github.io/alphalab-docs/querygate/pg16-lock-rewrite-benchmark.html
-- Supabase / Prisma / Drizzle Guide: https://acriftphase.github.io/alphalab-docs/querygate/supabase-prisma-drizzle-migrations-ci.html
+- AlphaLab 20-Case Benchmark & Reproducible SQL JSON: https://acriftphase.github.io/alphalab-docs/querygate/pg16-lock-rewrite-benchmark.html
+- Supabase / Prisma / Drizzle Guide: https://acriftphase.github.io/alphalab-docs/querygate/supabase-prisma-drizzle-migration-ci-safety.html
 - Get API Key: https://mcpize.com/mcp/querygate
 
 *AlphaLab (a commercial division of Rift Phase) — thin Action wrapper licensed under [MIT](./LICENSE).*
