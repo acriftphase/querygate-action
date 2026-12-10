@@ -1,7 +1,7 @@
 # QueryGate PostgreSQL PR Guard (`acriftphase/querygate-action`)
 
-> **Zero-credential empirical PostgreSQL migration safety on every Pull Request.**  
-> Automatically detects changed SQL migrations (Supabase, Prisma, Drizzle, Alembic, and raw `.sql`), traces real `pg_locks` and `pg_class.relfilenode` table rewrites inside an isolated ephemeral PostgreSQL sandbox, diffs `EXPLAIN (FORMAT JSON)` query plans, and posts actionable PR comments.
+> **Automated PostgreSQL migration regression detection on every Pull Request (zero production DB credentials).**  
+> Automatically detects changed SQL migrations (Supabase, Prisma, Drizzle, Alembic, and raw `.sql`), traces `pg_locks` and `pg_class.relfilenode` rewrites inside an isolated ephemeral PostgreSQL sandbox, diffs `EXPLAIN (FORMAT JSON)` workload plans to catch silent query regressions and suppress metadata-only false positives, and posts actionable PR comments.
 
 ---
 
@@ -65,7 +65,7 @@ jobs:
 
 ---
 
-## Head-to-Head Benchmark vs Static SQL Linters (AlphaLab-Authored 20-Case Suite)
+## CI Signal-to-Noise &amp; Regression Benchmark vs Static SQL Linters (AlphaLab-Authored 20-Case Suite)
 
 | Verifier | Overall Accuracy | False Positives | Missed Regressions (`FN`) | Catches `DROP INDEX` Plan Regressions? |
 |---|---|---|---|---|
