@@ -5,7 +5,7 @@ branding:
   color: "blue"
 inputs:
   api-key:
-    description: "MCPize API key for QueryGate (Free $0/mo for 100 calls, Pro $29/mo for 2,500 calls, Team $49/mo for 10,000 calls). Automatically withheld by GitHub on untrusted fork pull_request runs."
+    description: "Optional MCPize API key (Free 20/mo, Pro $15/mo, Team $49/mo). Omit for instant keyless local static DDL preview; add key for empirical PG sandbox."
     required: false
     default: ""
   migration-paths:

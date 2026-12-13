@@ -246,7 +246,7 @@ async function callQueryGateMcp({ endpoint, apiKey, args }) {
       params: {
         protocolVersion: "2025-03-26",
         capabilities: {},
-        clientInfo: { name: "querygate-github-action", version: "0.2.2" },
+        clientInfo: { name: "querygate-github-action", version: "0.2.3" },
       },
     }),
   });
@@ -307,6 +307,119 @@ async function callQueryGateMcp({ endpoint, apiKey, args }) {
   throw new Error("Unexpected empty response from QueryGate MCP server.");
 }
 
+function stripSqlComments(sql) {
+  return String(sql ?? "")
+    .replace(/\/\*[\s\S]*?\*\//g, " ")
+    .replace(/--[^\r\n]*/g, " ");
+}
+
+export function runLocalStaticPreview(migrationSql, { pgVersion = 16 } = {}) {
+  const cleaned = stripSqlComments(migrationSql).trim();
+  const upper = cleaned.replace(/\s+/g, " ").toUpperCase();
+  const findings = [];
+
+  const hasLockTimeout = /\bSET\s+(?:LOCAL\s+)?LOCK_TIMEOUT\b/i.test(upper);
+  const isAlterType = /\bALTER\s+TABLE\s+[\w."]+\s+ALTER\s+COLUMN\s+[\w."]+\s+(?:SET\s+DATA\s+)?TYPE\s+(?:BIGINT|INT8|NUMERIC|DECIMAL|TEXT|TIMESTAMPTZ|JSONB)\b/i.test(
+    upper
+  );
+  const isVolatileDefault = /\bALTER\s+TABLE\s+[\w."]+\s+ADD\s+(?:COLUMN\s+)?[\w."]+[^;]*\bDEFAULT\s+(?:GEN_RANDOM_UUID|UUID_GENERATE_V4|RANDOM|CLOCK_TIMESTAMP|NOW)\s*\(/i.test(
+    upper
+  );
+  const isLegacyConstDefault =
+    Number(pgVersion) <= 10 &&
+    /\bALTER\s+TABLE\s+[\w."]+\s+ADD\s+(?:COLUMN\s+)?[\w."]+[^;]*\bNOT\s+NULL\s+DEFAULT\b/i.test(upper);
+
+  if (isAlterType || isVolatileDefault || isLegacyConstDefault) {
+    const cause = isAlterType
+      ? "ALTER COLUMN TYPE on non-binary-coercible types typically triggers a physical table rewrite under ACCESS EXCLUSIVE."
+      : isVolatileDefault
+        ? "Volatile DEFAULT expression evaluates per existing row and typically triggers a physical table rewrite under ACCESS EXCLUSIVE."
+        : "PostgreSQL <= 10 physically rewrites existing rows on ADD COLUMN ... NOT NULL DEFAULT.";
+    findings.push({
+      severity: "CRITICAL",
+      rule_id: "QG004",
+      verification_source: "STATIC_PREVIEW_NO_KEY",
+      message: `${cause} Add a free MCPIZE_API_KEY to prove relfilenode rewrites and check child FK mismatches (QGE005) inside live PostgreSQL.`,
+      remediation_sql: "Use expand-and-contract: add nullable column, backfill in batches, validate constraint, swap cleanly.",
+    });
+  }
+
+  if (/\bCREATE\s+(?:UNIQUE\s+)?INDEX\b/i.test(upper) && !/\bCONCURRENTLY\b/i.test(upper)) {
+    findings.push({
+      severity: "CRITICAL",
+      rule_id: "QG001",
+      verification_source: "STATIC_PREVIEW_NO_KEY",
+      message: "CREATE INDEX without CONCURRENTLY acquires a SHARE lock blocking INSERT, UPDATE, and DELETE writes until completion.",
+      remediation_sql: "Use CREATE INDEX CONCURRENTLY outside an explicit transaction block.",
+    });
+  }
+
+  if (/\bADD\s+CONSTRAINT\b[^;]*\bFOREIGN\s+KEY\b/i.test(upper) && !/\bNOT\s+VALID\b/i.test(upper)) {
+    findings.push({
+      severity: "CRITICAL",
+      rule_id: "QG005",
+      verification_source: "STATIC_PREVIEW_NO_KEY",
+      message: "Adding a FOREIGN KEY without NOT VALID holds SHARE ROW EXCLUSIVE locks on both tables across full validation.",
+      remediation_sql: "Add the foreign key with NOT VALID first, then run VALIDATE CONSTRAINT separately.",
+    });
+  }
+
+  if (/\bALTER\s+COLUMN\s+[\w."]+\s+SET\s+NOT\s+NULL\b/i.test(upper) && !/\bNOT\s+VALID\b/i.test(upper)) {
+    findings.push({
+      severity: "HIGH",
+      rule_id: "QG003",
+      verification_source: "STATIC_PREVIEW_NO_KEY",
+      message: "SET NOT NULL performs a full table scan under ACCESS EXCLUSIVE unless a validated CHECK constraint already exists.",
+      remediation_sql: "Add CHECK (col IS NOT NULL) NOT VALID, run VALIDATE CONSTRAINT, then SET NOT NULL (PG 12+).",
+    });
+  }
+
+  if (/\bDROP\s+INDEX\b/i.test(upper) && !/\bCONCURRENTLY\b/i.test(upper)) {
+    findings.push({
+      severity: "HIGH",
+      rule_id: "QG008",
+      verification_source: "STATIC_PREVIEW_NO_KEY",
+      message: "DROP INDEX without CONCURRENTLY acquires ACCESS EXCLUSIVE on the parent table.",
+      remediation_sql: "Use DROP INDEX CONCURRENTLY and verify BEFORE/AFTER EXPLAIN plans with a free MCPIZE_API_KEY.",
+    });
+  }
+
+  if (/\bDROP\s+INDEX\s+CONCURRENTLY\b/i.test(upper)) {
+    findings.push({
+      severity: "MEDIUM",
+      rule_id: "QG_STATIC_BLIND_SPOT",
+      verification_source: "STATIC_PREVIEW_NO_KEY",
+      message: "Static preview cannot run EXPLAIN to detect if dropping this index turns hot SELECT queries into Sequential Scans.",
+      remediation_sql: "Add free MCPIZE_API_KEY + queries-file to diff BEFORE/AFTER PostgreSQL EXPLAIN (FORMAT JSON) plans.",
+    });
+  }
+
+  if (/\bALTER\s+TABLE\b/i.test(upper) && !hasLockTimeout && !/\bVALIDATE\s+CONSTRAINT\b/i.test(upper)) {
+    findings.push({
+      severity: "HIGH",
+      rule_id: "QG007",
+      verification_source: "STATIC_PREVIEW_NO_KEY",
+      message: "ALTER TABLE without SET lock_timeout can queue behind long-running queries and stall incoming reads/writes.",
+      remediation_sql: "Prepend SET lock_timeout = '1500ms'; and handle clean retries.",
+    });
+  }
+
+  const hasCritical = findings.some((f) => f.severity === "CRITICAL");
+  const hasHigh = findings.some((f) => f.severity === "HIGH");
+  const hasMedium = findings.some((f) => f.severity === "MEDIUM");
+
+  return {
+    verdict: hasCritical ? "FAIL" : hasHigh || hasMedium ? "WARN" : "PASS",
+    risk_score_0_100: hasCritical ? 85 : hasHigh ? 60 : hasMedium ? 30 : 0,
+    execution_mode_used: "LOCAL_STATIC_PREVIEW_NO_KEY",
+    observed_locks: [],
+    observed_table_rewrites: [],
+    compound_risk_assessments: [],
+    query_plan_regressions: [],
+    findings,
+  };
+}
+
 export function shouldFailCi(results, failOn) {
   const rank = { CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1, NONE: 0 };
   const threshold = { critical: 4, high: 3, medium: 2, none: 99 }[failOn.toLowerCase()] ?? 3;
@@ -323,13 +436,19 @@ export function shouldFailCi(results, failOn) {
   return false;
 }
 
-export function formatPrMarkdown(entries, { mode, pgVersion, source }) {
+export function formatPrMarkdown(entries, { mode, pgVersion, source, keylessPreview = false }) {
+  const isKeyless =
+    keylessPreview || entries.some((e) => e?.result?.execution_mode_used === "LOCAL_STATIC_PREVIEW_NO_KEY");
   const lines = [
     COMMENT_MARKER,
-    "## QueryGate PostgreSQL Migration Safety Report",
+    isKeyless
+      ? "## QueryGate PostgreSQL Migration Safety Report *(Keyless Static Preview)*"
+      : "## QueryGate PostgreSQL Migration Safety Report",
     "",
-    `- **Engine Scope:** Empirical ephemeral PostgreSQL (\`pg_version=${Number(pgVersion) || 16}\`, \`mode=${sanitizeMarkdownCell(mode, 32)}\`) + static AST (\`discovery=${sanitizeMarkdownCell(source, 32)}\`).`,
-    "- **Production Credentials:** None required (all checks run inside isolated ephemeral Postgres sandboxes).",
+    isKeyless
+      ? `- **Engine Scope:** Local Static DDL Preview (\`api-key\` omitted; no live PostgreSQL execution, \`pg_version=${Number(pgVersion) || 16}\`, \`discovery=${sanitizeMarkdownCell(source, 32)}\`).`
+      : `- **Engine Scope:** Empirical ephemeral PostgreSQL (\`pg_version=${Number(pgVersion) || 16}\`, \`mode=${sanitizeMarkdownCell(mode, 32)}\`) + static AST (\`discovery=${sanitizeMarkdownCell(source, 32)}\`).`,
+    "- **Production Credentials:** None required (all checks run offline or inside isolated ephemeral Postgres sandboxes).",
     "",
   ];
   for (const { file, result } of entries) {
@@ -337,6 +456,7 @@ export function formatPrMarkdown(entries, { mode, pgVersion, source }) {
     const safeVerdict = sanitizeMarkdownCell(result.verdict, 16);
     const safeScore = Number(result.risk_score_0_100 ?? 0);
     const safeMode = sanitizeMarkdownCell(result.execution_mode_used, 40);
+    const entryIsKeyless = result.execution_mode_used === "LOCAL_STATIC_PREVIEW_NO_KEY";
     lines.push(`### \`${safeFile}\` — Verdict: \`${safeVerdict}\` (Risk: \`${safeScore}/100\`, Evidence: \`${safeMode}\`)`);
     const rewrites = (result.observed_table_rewrites || []).filter((rw) => rw.rewritten !== false);
     const locks = result.observed_locks || [];
@@ -344,30 +464,36 @@ export function formatPrMarkdown(entries, { mode, pgVersion, source }) {
     const findings = result.findings || [];
     const plans = result.query_plan_regressions || [];
 
-    lines.push(
-      `- **Observed \`pg_locks\` (${locks.length}):** ${
-        locks.length
-          ? locks
-              .map(
-                (l) =>
-                  `\`${sanitizeMarkdownCell(l.lock_mode, 48)}\` on \`${sanitizeMarkdownCell(l.relation, 80)}\` [OBSERVED_POSTGRES_EXECUTION]`
-              )
-              .join(", ")
-          : "None captured"
-      }`
-    );
-    lines.push(
-      `- **Observed Table Rewrites (${rewrites.length}):** ${
-        rewrites.length
-          ? rewrites
-              .map(
-                (rw) =>
-                  `\`${sanitizeMarkdownCell(rw.table_name || rw.table, 80)}\` \`relfilenode ${sanitizeMarkdownCell(rw.relfilenode_before, 32)} -> ${sanitizeMarkdownCell(rw.relfilenode_after, 32)}\` [OBSERVED_POSTGRES_EXECUTION]`
-              )
-              .join(", ")
-          : "None"
-      }`
-    );
+    if (entryIsKeyless) {
+      lines.push(
+        "- **Empirical PostgreSQL Sandbox:** *Not executed (keyless preview mode)* — live `pg_locks` trace, physical `relfilenode` table-rewrite proof (`QGE004`), referencing FK type-mismatch (`QGE005`), and BEFORE/AFTER `EXPLAIN` plan diffs require a free `MCPIZE_API_KEY`."
+      );
+    } else {
+      lines.push(
+        `- **Observed \`pg_locks\` (${locks.length}):** ${
+          locks.length
+            ? locks
+                .map(
+                  (l) =>
+                    `\`${sanitizeMarkdownCell(l.lock_mode, 48)}\` on \`${sanitizeMarkdownCell(l.relation, 80)}\` [OBSERVED_POSTGRES_EXECUTION]`
+                )
+                .join(", ")
+            : "None captured"
+        }`
+      );
+      lines.push(
+        `- **Observed Table Rewrites (${rewrites.length}):** ${
+          rewrites.length
+            ? rewrites
+                .map(
+                  (rw) =>
+                    `\`${sanitizeMarkdownCell(rw.table_name || rw.table, 80)}\` \`relfilenode ${sanitizeMarkdownCell(rw.relfilenode_before, 32)} -> ${sanitizeMarkdownCell(rw.relfilenode_after, 32)}\` [OBSERVED_POSTGRES_EXECUTION]`
+                )
+                .join(", ")
+            : "None"
+        }`
+      );
+    }
     if (compounds.length > 0) {
       lines.push(
         `- **Compound Lock + Rewrite Risk (${compounds.length}):** ${compounds
@@ -410,6 +536,12 @@ export function formatPrMarkdown(entries, { mode, pgVersion, source }) {
     }
     lines.push("");
   }
+  if (isKeyless) {
+    lines.push(
+      "> **Unlock Empirical PostgreSQL Sandbox Verification (Free Tier: 20 calls/mo · Pro $15/mo):** Static regex preview cannot prove physical `relfilenode` rewrites (`QGE004`), suppress metadata-only false positives (`VARCHAR` widenings), catch referencing `INT -> BIGINT` foreign-key mismatches (`QGE005`), or diff BEFORE/AFTER `EXPLAIN (FORMAT JSON)` query plans. Add a free `MCPIZE_API_KEY` from [MCPize QueryGate](https://mcpize.com/mcp/querygate?utm_source=github_action&utm_medium=pr_comment&utm_campaign=keyless_upgrade).",
+      ""
+    );
+  }
   lines.push(
     "---",
     "*Advisory check by [QueryGate](https://mcpize.com/mcp/querygate) (AlphaLab / Rift Phase). Synthetic stats differ from production skew; verify before production deploy.*"
@@ -429,7 +561,7 @@ async function upsertPrComment(markdown) {
   const headers = {
     Authorization: `Bearer ${token}`,
     Accept: "application/vnd.github+json",
-    "User-Agent": "querygate-action/0.2.2",
+    "User-Agent": "querygate-action/0.2.3",
   };
   const commentsRes = await fetch(`${apiBase}/repos/${repo}/issues/${prNum}/comments?per_page=100`, {
     headers,
@@ -471,6 +603,7 @@ export async function main() {
   const postComment = getInput("post-pr-comment", "true").toLowerCase() === "true";
   const allowForkSkip = getInput("allow-fork-skip", "true").toLowerCase() !== "false";
 
+  let keylessPreview = false;
   if (!apiKey && endpoint.includes("mcpize.run")) {
     if (allowForkSkip && isForkPullRequest()) {
       console.log(
@@ -479,8 +612,14 @@ export async function main() {
       writeActionOutput({ verdict: "SKIPPED", "report-path": "" });
       return 0;
     }
-    throw new Error(
-      "Missing required input 'api-key' (get a free 100-call/mo key at https://mcpize.com/mcp/querygate)."
+    if (mode.toLowerCase() === "sandbox") {
+      throw new Error(
+        "mode='sandbox' requires input 'api-key' (get a free 20-call/mo key at https://mcpize.com/mcp/querygate, or use default mode='auto' for keyless static preview)."
+      );
+    }
+    keylessPreview = true;
+    console.log(
+      "QueryGate: No api-key provided — running zero-key local static DDL preview. Add a free MCPIZE_API_KEY from https://mcpize.com/mcp/querygate to unlock empirical PG sandbox (pg_locks, relfilenode, QGE005 FK mismatch, EXPLAIN diffs)."
     );
   }
 
@@ -525,23 +664,25 @@ export async function main() {
 
     const entries = [];
     for (const { relFile, migrationSql } of migrationBatch) {
-      const result = await callQueryGateMcp({
-        endpoint,
-        apiKey,
-        args: {
-          migration_sql: migrationSql,
-          ...(baselineSchemaSql ? { baseline_schema_sql: baselineSchemaSql } : {}),
-          ...(workloadQueries && workloadQueries.length > 0 ? { workload_queries: workloadQueries } : {}),
-          ...(tableSizeMb ? { table_size_mb: tableSizeMb } : {}),
-          ...(tableRowEstimates ? { table_row_estimates: tableRowEstimates } : {}),
-          pg_version: pgVersion,
-          mode,
-        },
-      });
+      const result = keylessPreview
+        ? runLocalStaticPreview(migrationSql, { pgVersion })
+        : await callQueryGateMcp({
+            endpoint,
+            apiKey,
+            args: {
+              migration_sql: migrationSql,
+              ...(baselineSchemaSql ? { baseline_schema_sql: baselineSchemaSql } : {}),
+              ...(workloadQueries && workloadQueries.length > 0 ? { workload_queries: workloadQueries } : {}),
+              ...(tableSizeMb ? { table_size_mb: tableSizeMb } : {}),
+              ...(tableRowEstimates ? { table_row_estimates: tableRowEstimates } : {}),
+              pg_version: pgVersion,
+              mode,
+            },
+          });
       entries.push({ file: relFile, result });
     }
 
-    const markdown = formatPrMarkdown(entries, { mode, pgVersion, source });
+    const markdown = formatPrMarkdown(entries, { mode, pgVersion, source, keylessPreview });
     const reportFile = path.join(workspaceDir, "querygate-pr-report.md");
     fs.writeFileSync(reportFile, markdown, "utf-8");
     console.log(markdown);

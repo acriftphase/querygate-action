@@ -31,8 +31,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: acriftphase/querygate-action@v0.2.2
+      - uses: acriftphase/querygate-action@v0.2.3
         with:
+          # Optional: omit api-key for instant zero-key local static DDL preview;
+          # add free MCPIZE_API_KEY to unlock empirical PG sandbox (pg_locks, relfilenode, QGE005, EXPLAIN).
           api-key: ${{ secrets.MCPIZE_API_KEY }}
           schema-file: schema.sql
           fail-on: high
@@ -43,8 +45,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 ```
 
-1. **Get your API key** on [MCPize QueryGate](https://mcpize.com/mcp/querygate?utm_source=github_action&utm_medium=readme&utm_campaign=onboarding): **Free `$0/mo` (100 calls)** · **Pro `$29/mo` (2,500 calls)** · **Team `$49/mo` (10,000 calls)**.
-2. **Add repository secret:** **Settings -> Secrets and variables -> Actions -> New repository secret** -> `MCPIZE_API_KEY`.
+1. **Try instantly with zero setup:** Omit `api-key` to run keyless local static DDL lock/rewrite preview right inside GitHub Actions.
+2. **Unlock empirical PostgreSQL sandbox verification:** Get a key on [MCPize QueryGate](https://mcpize.com/mcp/querygate?utm_source=github_action&utm_medium=readme&utm_campaign=onboarding): **Free `$0/mo` (20 calls)** · **Pro `$15/mo` (2,500 calls)** · **Team `$49/mo` (10,000 calls)**, then add it under **Settings -> Secrets and variables -> Actions -> New repository secret** -> `MCPIZE_API_KEY`.
 
 ---
 
